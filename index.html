@@ -4,11 +4,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>우리 가족 지도</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>
 :root{--card:#fffffff2;--ink:#1d2340;--sub:#6b7192;--soft:#eef0fb;--brand:#4c5fd5}
-@media (prefers-color-scheme:dark){:root{--card:#1b1e30f2;--ink:#eef0ff;--sub:#a3a8c8;--soft:#2a2e47;--brand:#8c9bff}.leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.9)}}
+@media (prefers-color-scheme:dark){:root{--card:#1b1e30f2;--ink:#eef0ff;--sub:#a3a8c8;--soft:#2a2e47;--brand:#8c9bff}}
 html,body{height:100%;margin:0}
 body{font-family:-apple-system,"Apple SD Gothic Neo",sans-serif;color:var(--ink)}
 #map{height:100%}
@@ -23,17 +21,17 @@ h1{font-size:18px;margin:0}
 .row b{display:block;font-size:17px}
 .row small{color:var(--sub);font-size:13px}
 .face{display:flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;border-radius:50%;color:#fff;font-weight:700;font-size:18px}
-.pin .face{border:3px solid #fff;box-shadow:0 4px 12px #0005;box-sizing:border-box;width:48px;height:48px}
+.pin{border:3px solid #fff;box-shadow:0 4px 12px #0005;box-sizing:border-box;width:48px;height:48px}
 .old{opacity:.5}
 </style></head><body>
 <div id="map"></div>
 <header><h1>우리 가족</h1><button id="all">모두 보기</button></header>
 <div id="sheet"><p>위치를 불러오는 중</p></div>
 <script>
+// 카카오 디벨로퍼스의 JavaScript 키를 넣으세요
+var KAKAO_KEY = '여기에_JavaScript_키';
 var key = (localStorage.getItem('key') || prompt('가족 비밀번호를 입력하세요') || '').trim();
-var map = L.map('map', {zoomControl: false}).setView([36.5, 127.8], 7);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap', maxZoom: 19}).addTo(map);
-map.attributionControl.setPosition('bottomleft');
+var map;
 var marks = {}, people = [], first = true;
 var sheet = document.getElementById('sheet');
 var colors = ['#4c5fd5', '#e0567a', '#0f9d8a', '#d9822b', '#8b56c9'];
@@ -58,8 +56,14 @@ function ago(ts) {
   if (m < 1440) return Math.floor(m / 60) + '시간 전';
   return Math.floor(m / 1440) + '일 전';
 }
+function pos(p) { return new kakao.maps.LatLng(p.lat, p.lon); }
+function focus(p, level) { map.setLevel(level); map.setCenter(pos(p)); }
 function showAll() {
-  if (people.length) map.fitBounds(people.map(function (p) { return [p.lat, p.lon]; }), {maxZoom: 16, paddingTopLeft: [40, 110], paddingBottomRight: [40, window.innerHeight * 0.4]});
+  if (!map || !people.length) return;
+  if (people.length === 1) return focus(people[0], 4);
+  var bounds = new kakao.maps.LatLngBounds();
+  people.forEach(function (p) { bounds.extend(pos(p)); });
+  map.setBounds(bounds, 110, 40, Math.round(window.innerHeight * 0.4), 40);
 }
 document.getElementById('all').onclick = showAll;
 
@@ -79,16 +83,18 @@ async function load() {
     if (!people.length) return message('아직 받은 위치가 없습니다.');
     sheet.replaceChildren();
     people.forEach(function (p) {
-      var at = [p.lat, p.lon];
       if (!marks[p.id]) {
-        marks[p.id] = L.marker(at, {icon: L.divIcon({className: 'pin', html: face(p.id), iconSize: [48, 48]})}).addTo(map);
+        var pin = face(p.id);
+        pin.classList.add('pin');
+        marks[p.id] = {el: pin, over: new kakao.maps.CustomOverlay({content: pin, position: pos(p), map: map})};
       }
-      marks[p.id].setLatLng(at).setOpacity(Date.now() - p.ts > 1800000 ? 0.5 : 1);
+      marks[p.id].over.setPosition(pos(p));
+      marks[p.id].el.classList.toggle('old', Date.now() - p.ts > 1800000);
       var row = el('button', 'row');
       var info = el('span');
       info.append(el('b', '', p.id), el('small', '', ago(p.ts) + (p.batt == null ? '' : ', 배터리 ' + Math.round(p.batt) + '%')));
       row.append(face(p.id), info);
-      row.onclick = function () { map.setView(at, 16); };
+      row.onclick = function () { focus(p, 3); };
       sheet.append(row);
     });
     if (first) { showAll(); first = false; }
@@ -96,6 +102,16 @@ async function load() {
     message('연결할 수 없습니다. 잠시 후 다시 시도합니다.');
   }
 }
-var timer = setInterval(load, 30000);
-load();
+var timer;
+var sdk = document.createElement('script');
+sdk.src = 'https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&appkey=' + KAKAO_KEY;
+sdk.onload = function () {
+  kakao.maps.load(function () {
+    map = new kakao.maps.Map(document.getElementById('map'), {center: new kakao.maps.LatLng(36.5, 127.8), level: 13});
+    timer = setInterval(load, 30000);
+    load();
+  });
+};
+sdk.onerror = function () { message('카카오맵을 불러오지 못했습니다. JavaScript 키, 도메인, 사용 설정을 확인하세요.'); };
+document.head.append(sdk);
 </script></body></html>
