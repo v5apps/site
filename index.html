@@ -9,7 +9,10 @@
 @media (prefers-color-scheme:dark){:root{--card:#1b1e30f2;--ink:#eef0ff;--sub:#a3a8c8;--soft:#2a2e47;--brand:#8c9bff}}
 html,body{height:100%;margin:0}
 body{font-family:-apple-system,"Apple SD Gothic Neo",sans-serif;color:var(--ink)}
-#map{height:100%}
+#map{height:100%;position:relative;z-index:0}
+#pins{position:fixed;inset:0;z-index:1;pointer-events:none;overflow:hidden}
+#pins .pin{position:absolute;left:0;top:0}
+#pins.smooth .pin{transition:transform .25s ease-out}
 header,#sheet{position:fixed;left:12px;right:12px;z-index:1000;background:var(--card);box-shadow:0 8px 28px #1d234030;max-width:460px;margin:auto}
 header{top:calc(env(safe-area-inset-top) + 12px);display:flex;justify-content:space-between;align-items:center;padding:10px 10px 10px 20px;border-radius:99px}
 h1{font-size:18px;margin:0}
@@ -25,6 +28,7 @@ h1{font-size:18px;margin:0}
 .old{opacity:.5}
 </style></head><body>
 <div id="map"></div>
+<div id="pins"></div>
 <header><h1>우리 가족</h1><button id="all">모두 보기</button></header>
 <div id="sheet"><p>위치를 불러오는 중</p></div>
 <script>
@@ -67,6 +71,56 @@ function showAll() {
 }
 document.getElementById('all').onclick = showAll;
 
+// 핀을 직접 그려서 확대·축소 중에도 사라지지 않게 합니다
+var mapBox = document.getElementById('map'), layer = document.getElementById('pins');
+var pinch = null;
+
+function move(m, x, y) {
+  m.x = x; m.y = y;
+  m.el.style.transform = 'translate(' + (x - 24) + 'px,' + (y - 24) + 'px)';
+}
+function place() {
+  if (!map || pinch) return;
+  var view = map.getProjection();
+  for (var id in marks) {
+    var point = view.containerPointFromCoords(marks[id].at);
+    move(marks[id], point.x, point.y);
+  }
+}
+function fingers(e) {
+  var a = e.touches[0], b = e.touches[1], r = mapBox.getBoundingClientRect();
+  return {
+    x: (a.clientX + b.clientX) / 2 - r.left,
+    y: (a.clientY + b.clientY) / 2 - r.top,
+    d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1
+  };
+}
+var touch = {capture: true, passive: true};
+mapBox.addEventListener('touchstart', function (e) {
+  layer.classList.remove('smooth');
+  if (e.touches.length !== 2) return;
+  place();
+  pinch = fingers(e);
+  for (var id in marks) { marks[id].x0 = marks[id].x; marks[id].y0 = marks[id].y; }
+}, touch);
+mapBox.addEventListener('touchmove', function (e) {
+  if (!pinch || e.touches.length < 2) return;
+  var now = fingers(e), scale = now.d / pinch.d;
+  for (var id in marks) {
+    var m = marks[id];
+    if (m.x0 == null) continue;
+    move(m, now.x + (m.x0 - pinch.x) * scale, now.y + (m.y0 - pinch.y) * scale);
+  }
+}, touch);
+function endPinch(e) {
+  if (!pinch || e.touches.length >= 2) return;
+  pinch = null;
+  layer.classList.add('smooth');
+  setTimeout(place, 50);
+}
+mapBox.addEventListener('touchend', endPinch, touch);
+mapBox.addEventListener('touchcancel', endPinch, touch);
+
 function message(text) { sheet.replaceChildren(el('p', '', text)); }
 
 async function load() {
@@ -86,9 +140,10 @@ async function load() {
       if (!marks[p.id]) {
         var pin = face(p.id);
         pin.classList.add('pin');
-        marks[p.id] = {el: pin, over: new kakao.maps.CustomOverlay({content: pin, position: pos(p), map: map})};
+        layer.append(pin);
+        marks[p.id] = {el: pin};
       }
-      marks[p.id].over.setPosition(pos(p));
+      marks[p.id].at = pos(p);
       marks[p.id].el.classList.toggle('old', Date.now() - p.ts > 1800000);
       var row = el('button', 'row');
       var info = el('span');
@@ -98,6 +153,7 @@ async function load() {
       sheet.append(row);
     });
     if (first) { showAll(); first = false; }
+    place();
   } catch (e) {
     message('연결할 수 없습니다. 잠시 후 다시 시도합니다.');
   }
@@ -108,6 +164,11 @@ sdk.src = 'https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&appkey=' + KAKAO
 sdk.onload = function () {
   kakao.maps.load(function () {
     map = new kakao.maps.Map(document.getElementById('map'), {center: new kakao.maps.LatLng(36.5, 127.8), level: 13});
+    kakao.maps.event.addListener(map, 'center_changed', place);
+    kakao.maps.event.addListener(map, 'zoom_start', function () { layer.classList.add('smooth'); });
+    kakao.maps.event.addListener(map, 'zoom_changed', place);
+    kakao.maps.event.addListener(map, 'idle', function () { place(); layer.classList.remove('smooth'); });
+    window.addEventListener('resize', place);
     timer = setInterval(load, 30000);
     load();
   });
