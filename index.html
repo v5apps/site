@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>우리 가족 지도</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--card:#fffffff2;--ink:#1d2340;--sub:#6b7192;--soft:#eef0fb;--brand:#4c5fd5}
+@media (prefers-color-scheme:dark){:root{--card:#1b1e30f2;--ink:#eef0ff;--sub:#a3a8c8;--soft:#2a2e47;--brand:#8c9bff}.leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.9)}}
+html,body{height:100%;margin:0}
+body{font-family:-apple-system,"Apple SD Gothic Neo",sans-serif;color:var(--ink)}
+#map{height:100%}
+header,#sheet{position:fixed;left:12px;right:12px;z-index:1000;background:var(--card);box-shadow:0 8px 28px #1d234030;max-width:460px;margin:auto}
+header{top:calc(env(safe-area-inset-top) + 12px);display:flex;justify-content:space-between;align-items:center;padding:10px 10px 10px 20px;border-radius:99px}
+h1{font-size:18px;margin:0}
+#all{border:0;border-radius:99px;padding:10px 16px;background:var(--brand);color:#fff;font:600 14px inherit}
+#sheet{bottom:calc(env(safe-area-inset-bottom) + 24px);border-radius:28px;padding:8px;max-height:38%;overflow:auto}
+#sheet p{margin:12px;color:var(--sub)}
+.row{display:flex;align-items:center;gap:14px;width:100%;padding:10px;border:0;border-radius:20px;background:none;color:inherit;font:inherit;text-align:left}
+.row:active{background:var(--soft)}
+.row b{display:block;font-size:17px}
+.row small{color:var(--sub);font-size:13px}
+.face{display:flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;border-radius:50%;color:#fff;font-weight:700;font-size:18px}
+.pin .face{border:3px solid #fff;box-shadow:0 4px 12px #0005;box-sizing:border-box;width:48px;height:48px}
+.old{opacity:.5}
+</style></head><body>
+<div id="map"></div>
+<header><h1>우리 가족</h1><button id="all">모두 보기</button></header>
+<div id="sheet"><p>위치를 불러오는 중</p></div>
+<script>
+var key = (localStorage.getItem('key') || prompt('가족 비밀번호를 입력하세요') || '').trim();
+var map = L.map('map', {zoomControl: false}).setView([36.5, 127.8], 7);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap', maxZoom: 19}).addTo(map);
+map.attributionControl.setPosition('bottomleft');
+var marks = {}, people = [], first = true;
+var sheet = document.getElementById('sheet');
+var colors = ['#4c5fd5', '#e0567a', '#0f9d8a', '#d9822b', '#8b56c9'];
+
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+function face(name) {
+  var sum = 0;
+  for (var i = 0; i < name.length; i++) sum += name.charCodeAt(i);
+  var f = el('span', 'face', name.charAt(0));
+  f.style.background = colors[sum % colors.length];
+  return f;
+}
+function ago(ts) {
+  var m = Math.floor((Date.now() - ts) / 60000);
+  if (m < 1) return '방금';
+  if (m < 60) return m + '분 전';
+  if (m < 1440) return Math.floor(m / 60) + '시간 전';
+  return Math.floor(m / 1440) + '일 전';
+}
+function showAll() {
+  if (people.length) map.fitBounds(people.map(function (p) { return [p.lat, p.lon]; }), {maxZoom: 16, paddingTopLeft: [40, 110], paddingBottomRight: [40, window.innerHeight * 0.4]});
+}
+document.getElementById('all').onclick = showAll;
+
+function message(text) { sheet.replaceChildren(el('p', '', text)); }
+
+async function load() {
+  try {
+    var res = await fetch('https://gettheone.brawlshibal.workers.dev/api', {headers: {'x-key': encodeURIComponent(key)}});
+    if (res.status === 403) {
+      localStorage.removeItem('key');
+      clearInterval(timer);
+      return message('비밀번호가 다릅니다. 새로고침 후 다시 입력하세요.');
+    }
+    if (!res.ok) throw new Error();
+    localStorage.setItem('key', key);
+    people = await res.json();
+    if (!people.length) return message('아직 받은 위치가 없습니다.');
+    sheet.replaceChildren();
+    people.forEach(function (p) {
+      var at = [p.lat, p.lon];
+      if (!marks[p.id]) {
+        marks[p.id] = L.marker(at, {icon: L.divIcon({className: 'pin', html: face(p.id), iconSize: [48, 48]})}).addTo(map);
+      }
+      marks[p.id].setLatLng(at).setOpacity(Date.now() - p.ts > 1800000 ? 0.5 : 1);
+      var row = el('button', 'row');
+      var info = el('span');
+      info.append(el('b', '', p.id), el('small', '', ago(p.ts) + (p.batt == null ? '' : ', 배터리 ' + Math.round(p.batt) + '%')));
+      row.append(face(p.id), info);
+      row.onclick = function () { map.setView(at, 16); };
+      sheet.append(row);
+    });
+    if (first) { showAll(); first = false; }
+  } catch (e) {
+    message('연결할 수 없습니다. 잠시 후 다시 시도합니다.');
+  }
+}
+var timer = setInterval(load, 30000);
+load();
+</script></body></html>
